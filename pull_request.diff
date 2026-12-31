@@ -1,8 +1,8 @@
 diff --git a/src/bandstructure/post_scf_bandstructure_utils.F b/src/bandstructure/post_scf_bandstructure_utils.F
-index f7106cc6df..3126a62e01 100644
+index 46cce3ca18..4a8846978c 100644
 --- a/src/bandstructure/post_scf_bandstructure_utils.F
 +++ b/src/bandstructure/post_scf_bandstructure_utils.F
-@@ -2002,14 +2002,14 @@ CONTAINS
+@@ -1998,14 +1998,14 @@ CONTAINS
  
        CHARACTER(LEN=*), PARAMETER                        :: routineN = 'print_LDOS_main'
  
@@ -23,7 +23,7 @@ index f7106cc6df..3126a62e01 100644
  
        CALL timeset(routineN, handle)
  
-@@ -2019,73 +2019,60 @@ CONTAINS
+@@ -2015,73 +2015,60 @@ CONTAINS
        energy_step = bs_env%energy_step_DOS
        E_min = band_edges%VBM - 0.5_dp*energy_window
  
@@ -132,7 +132,7 @@ index f7106cc6df..3126a62e01 100644
        ELSE
           CALL cp_warn(__LOCATION__, &
                        "The number of bins for the LDOS is too large. Decrease BIN_MESH.")
-@@ -2096,122 +2083,66 @@ CONTAINS
+@@ -2092,122 +2079,66 @@ CONTAINS
     END SUBROUTINE print_LDOS_main
  
  ! **************************************************************************************************
@@ -389,13 +389,13 @@ index 0000000000..809e589120
 +  &END SUBSYS
 +&END FORCE_EVAL
 diff --git a/tests/QS/regtest-scalable-gw/TEST_FILES.toml b/tests/QS/regtest-scalable-gw/TEST_FILES.toml
-index 8c4232861a..d1f44707c6 100644
+index fe29b0f9a6..9109380109 100644
 --- a/tests/QS/regtest-scalable-gw/TEST_FILES.toml
 +++ b/tests/QS/regtest-scalable-gw/TEST_FILES.toml
-@@ -34,4 +34,9 @@
- "11_G0W0_Gamma_W_3D_CH4.inp" = [{matcher = "E_G0W0_direct_gap", tol = 1e-03, ref = 34.045}]
- 
- "12_G0W0_Gamma_W_1D_H2.inp" = [{matcher = "E_G0W0_direct_gap", tol = 1e-03, ref = 23.837}]
+@@ -40,4 +40,9 @@
+   {matcher = "DOS_SCF_H2_chain", file = "DOS_PDOS_SCF.out", tol = 1e-03, ref = 1.64846},
+   {matcher = "LDOS_SCF_H2_chain", file = "LDOS_SCF_at_x_3.75_A_and_y_4.00_A", tol = 5e-02, ref = 0.040}
+ ]
 +
 +# LDOS at every grid point: this file is next to an H atom, in the part of the grid of the second MPI process
 +"14_SCF_LDOS_without_bins_1D_H2.inp" = [
@@ -403,12 +403,12 @@ index 8c4232861a..d1f44707c6 100644
 +]
  #EOF
 diff --git a/tests/matchers.toml b/tests/matchers.toml
-index c057d78292..9f76bf5aaa 100644
+index f90b051edb..ddf588453d 100644
 --- a/tests/matchers.toml
 +++ b/tests/matchers.toml
-@@ -1223,6 +1223,13 @@ class   = 'GenericMatcher'
- pattern = 'evGW0 direct band gap'
- column  = 6
+@@ -1237,6 +1237,13 @@ pattern = '^ +-12\.2\d\d '
+ regex   = true
+ column  = 2
  
 +# LDOS without GW of an H2 chain at -6.02 eV, absolute energy (file LDOS_SCF_at_x_..._A_and_y_..._A)
 +[LDOS_SCF_next_to_H_atom]

@@ -3,7 +3,7 @@ import numpy as np,matplotlib; matplotlib.use("Agg"); import matplotlib.pyplot a
 from matplotlib.ticker import MultipleLocator
 plt.rcParams.update({"font.family":"Liberation Sans","font.size":9,"mathtext.fontset":"custom","mathtext.it":"Liberation Sans:italic","mathtext.rm":"Liberation Sans"})
 A=np.array([20.032,0]); B=np.array([-10.016,17.348]); cell=np.array([0*A,A,A+B,B,0*A]); C1=(A+B)/4; C2=C1+[0,1.4457]
-P=[("reference","(a) Reference: 27×27 bins"),("before_4","(b) No bins, current CP2K master, 4 processes: a quarter of the files"),("pr_4","(c) No bins, this pull request, 4 processes")]
+P=[("reference","(a) Reference: 27×27 bins"),("before_4","(b) No bins, current CP2K master, 4 processes (¼ of the files)"),("pr_4","(c) No bins, this pull request, 4 processes")]
 d={n:np.load(f"results/{n}.npz") for n,_ in P+[("before_1","")]}; e=d["reference"]["energy"]; i=int(np.argmin(abs(e-EHOMO))) if "EHOMO" in globals() else int(np.argmax(d["reference"]["ldos"].max(0)/d["reference"]["ldos"].mean(0).clip(1e-4)))
 print("energy",e[i]); m=100*np.percentile(d["pr_4"]["ldos"][:,i],99.7)
 fig,ax=plt.subplots(3,1,figsize=(4.9,5.9),sharex=True,layout="constrained")
