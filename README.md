@@ -8,7 +8,7 @@ Monolayer hBN, periodic in x and y, 8×8 cell, two neighbouring C atoms in place
 
 | Run | `BIN_MESH` | CP2K | MPI processes |
 |---|---|---|---|
-| `reference` | 27 27 | current CP2K master | 4 |
+| `reference` | 27 27 | current CP2K master | 5 |
 | `before_4` | -1 -1 | current CP2K master | 4 |
 | `before_1` | -1 -1 | current CP2K master | 1 |
 | `pr_4` | -1 -1 | pull request | 4 |
