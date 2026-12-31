@@ -1,0 +1,422 @@
+diff --git a/src/bandstructure/post_scf_bandstructure_utils.F b/src/bandstructure/post_scf_bandstructure_utils.F
+index f7106cc6df..3126a62e01 100644
+--- a/src/bandstructure/post_scf_bandstructure_utils.F
++++ b/src/bandstructure/post_scf_bandstructure_utils.F
+@@ -2002,14 +2002,14 @@ CONTAINS
+ 
+       CHARACTER(LEN=*), PARAMETER                        :: routineN = 'print_LDOS_main'
+ 
+-      INTEGER :: handle, i_x, i_x_bin, i_x_end, i_x_end_bin, i_x_end_glob, i_x_start, &
+-         i_x_start_bin, i_x_start_glob, i_y, i_y_bin, i_y_end, i_y_end_bin, i_y_end_glob, &
+-         i_y_start, i_y_start_bin, i_y_start_glob, n_E
+-      INTEGER, ALLOCATABLE, DIMENSION(:, :)              :: n_sum_for_bins
++      INTEGER :: handle, i_x, i_x_bin, i_x_end, i_x_end_glob, i_x_start, i_x_start_glob, i_y, &
++         i_y_bin, i_y_end, i_y_end_glob, i_y_start, i_y_start_glob, n_E
++      INTEGER, ALLOCATABLE, DIMENSION(:)                 :: n_sum_for_bins
+       INTEGER, DIMENSION(2)                              :: bin_mesh
+-      LOGICAL                                            :: do_xy_bins
++      LOGICAL, DIMENSION(2)                              :: without_bins
+       REAL(KIND=dp)                                      :: E_min, energy_step, energy_window
+-      REAL(KIND=dp), ALLOCATABLE, DIMENSION(:, :, :)     :: LDOS_2d_bins
++      REAL(KIND=dp), ALLOCATABLE, DIMENSION(:, :)        :: LDOS_bins
++      REAL(KIND=dp), DIMENSION(2)                        :: position_in_bin
+ 
+       CALL timeset(routineN, handle)
+ 
+@@ -2019,73 +2019,60 @@ CONTAINS
+       energy_step = bs_env%energy_step_DOS
+       E_min = band_edges%VBM - 0.5_dp*energy_window
+ 
+-      bin_mesh(1:2) = bs_env%bin_mesh(1:2)
+-      do_xy_bins = (bin_mesh(1) > 0 .AND. bin_mesh(2) > 0)
+-
+       i_x_start = LBOUND(LDOS_2d, 1)
+       i_x_end = UBOUND(LDOS_2d, 1)
+       i_y_start = LBOUND(LDOS_2d, 2)
+       i_y_end = UBOUND(LDOS_2d, 2)
+ 
+-      IF (do_xy_bins) THEN
+-         i_x_start_bin = 1
+-         i_x_end_bin = bin_mesh(1)
+-         i_y_start_bin = 1
+-         i_y_end_bin = bin_mesh(2)
+-      ELSE
+-         i_x_start_bin = i_x_start
+-         i_x_end_bin = i_x_end
+-         i_y_start_bin = i_y_start
+-         i_y_end_bin = i_y_end
+-      END IF
++      i_x_start_glob = i_x_start
++      i_x_end_glob = i_x_end
++      i_y_start_glob = i_y_start
++      i_y_end_glob = i_y_end
+ 
+-      ALLOCATE (LDOS_2d_bins(i_x_start_bin:i_x_end_bin, i_y_start_bin:i_y_end_bin, n_E))
+-      LDOS_2d_bins(:, :, :) = 0.0_dp
++      CALL bs_env%para_env%min(i_x_start_glob)
++      CALL bs_env%para_env%max(i_x_end_glob)
++      CALL bs_env%para_env%min(i_y_start_glob)
++      CALL bs_env%para_env%max(i_y_end_glob)
+ 
+-      IF (do_xy_bins) THEN
++      ! without bins (BIN_MESH -1 -1), every grid point is a bin; the first grid point is at the origin
++      without_bins(1:2) = bs_env%bin_mesh(1:2) <= 0
++      bin_mesh(1:2) = MERGE([i_x_end_glob - i_x_start_glob + 1, i_y_end_glob - i_y_start_glob + 1], &
++                            bs_env%bin_mesh(1:2), without_bins(1:2))
++      position_in_bin(1:2) = MERGE(0.0_dp, 0.5_dp, without_bins(1:2))
+ 
+-         i_x_start_glob = i_x_start
+-         i_x_end_glob = i_x_end
+-         i_y_start_glob = i_y_start
+-         i_y_end_glob = i_y_end
++      ! without bins, the user asks for all grid points: no limit for the number of files
++      IF (ALL(without_bins) .OR. bin_mesh(1)*bin_mesh(2) < bs_env%n_bins_max_for_printing) THEN
+ 
+-         CALL bs_env%para_env%min(i_x_start_glob)
+-         CALL bs_env%para_env%max(i_x_end_glob)
+-         CALL bs_env%para_env%min(i_y_start_glob)
+-         CALL bs_env%para_env%max(i_y_end_glob)
++         ALLOCATE (LDOS_bins(bin_mesh(1), n_E), n_sum_for_bins(bin_mesh(1)))
++
++         ! one row of bins after the other: LDOS(x,y,E) of the whole cell is never stored on one MPI process
++         DO i_y_bin = 1, bin_mesh(2)
+ 
+-         ALLOCATE (n_sum_for_bins(bin_mesh(1), bin_mesh(2)), SOURCE=0)
++            LDOS_bins(:, :) = 0.0_dp
++            n_sum_for_bins(:) = 0
+ 
+-         ! transform interval [i_x_start, i_x_end] to [1, bin_mesh(1)] (and same for y)
+-         DO i_y = i_y_start, i_y_end
+-            DO i_x = i_x_start, i_x_end
+-               i_x_bin = bin_mesh(1)*(i_x - i_x_start_glob)/(i_x_end_glob - i_x_start_glob + 1) + 1
+-               i_y_bin = bin_mesh(2)*(i_y - i_y_start_glob)/(i_y_end_glob - i_y_start_glob + 1) + 1
+-               LDOS_2d_bins(i_x_bin, i_y_bin, :) = LDOS_2d_bins(i_x_bin, i_y_bin, :) + &
+-                                                   LDOS_2d(i_x, i_y, :)
+-               n_sum_for_bins(i_x_bin, i_y_bin) = n_sum_for_bins(i_x_bin, i_y_bin) + 1
++            ! transform interval [i_x_start_glob, i_x_end_glob] to [1, bin_mesh(1)] (and same for y)
++            DO i_y = i_y_start, i_y_end
++               IF (bin_mesh(2)*(i_y - i_y_start_glob)/(i_y_end_glob - i_y_start_glob + 1) + 1 /= i_y_bin) CYCLE
++               DO i_x = i_x_start, i_x_end
++                  i_x_bin = bin_mesh(1)*(i_x - i_x_start_glob)/(i_x_end_glob - i_x_start_glob + 1) + 1
++                  LDOS_bins(i_x_bin, :) = LDOS_bins(i_x_bin, :) + LDOS_2d(i_x, i_y, :)
++                  n_sum_for_bins(i_x_bin) = n_sum_for_bins(i_x_bin) + 1
++               END DO
+             END DO
+-         END DO
+ 
+-         CALL bs_env%para_env%sum(LDOS_2d_bins)
+-         CALL bs_env%para_env%sum(n_sum_for_bins)
++            CALL bs_env%para_env%sum(LDOS_bins)
++            CALL bs_env%para_env%sum(n_sum_for_bins)
+ 
+-         ! divide by number of terms in the sum so we have the average LDOS(x,y,E)
+-         DO i_y_bin = 1, bin_mesh(2)
++            ! divide by number of terms in the sum so we have the average LDOS(x,y,E)
+             DO i_x_bin = 1, bin_mesh(1)
+-               LDOS_2d_bins(i_x_bin, i_y_bin, :) = LDOS_2d_bins(i_x_bin, i_y_bin, :)/ &
+-                                                   REAL(n_sum_for_bins(i_x_bin, i_y_bin), KIND=dp)
++               LDOS_bins(i_x_bin, :) = LDOS_bins(i_x_bin, :)/REAL(n_sum_for_bins(i_x_bin), KIND=dp)
+             END DO
+-         END DO
+-
+-      ELSE
+ 
+-         LDOS_2d_bins(:, :, :) = LDOS_2d(:, :, :)
++            CALL print_LDOS_bins(LDOS_bins, i_y_bin, bin_mesh, position_in_bin, bs_env, E_min, scf_gw_soc)
+ 
+-      END IF
++         END DO
+ 
+-      IF (bin_mesh(1)*bin_mesh(2) < bs_env%n_bins_max_for_printing) THEN
+-         CALL print_LDOS_2d_bins(LDOS_2d_bins, bs_env, E_min, scf_gw_soc)
+       ELSE
+          CALL cp_warn(__LOCATION__, &
+                       "The number of bins for the LDOS is too large. Decrease BIN_MESH.")
+@@ -2096,122 +2083,66 @@ CONTAINS
+    END SUBROUTINE print_LDOS_main
+ 
+ ! **************************************************************************************************
+-!> \brief ...
+-!> \param LDOS_2d_bins ...
++!> \brief Writes the LDOS of one row of bins, one file per bin with the position in the file name
++!> \param LDOS_bins LDOS(x,E) of the row
++!> \param i_y_bin index of the row
++!> \param bin_mesh number of bins in x and y
++!> \param position_in_bin position of a file in its bin: 0 is the start of the bin, 0.5 its centre
+ !> \param bs_env ...
+ !> \param E_min ...
+ !> \param scf_gw_soc ...
+ ! **************************************************************************************************
+-   SUBROUTINE print_LDOS_2d_bins(LDOS_2d_bins, bs_env, E_min, scf_gw_soc)
+-      REAL(KIND=dp), ALLOCATABLE, DIMENSION(:, :, :)     :: LDOS_2d_bins
++   SUBROUTINE print_LDOS_bins(LDOS_bins, i_y_bin, bin_mesh, position_in_bin, bs_env, E_min, scf_gw_soc)
++      REAL(KIND=dp), DIMENSION(:, :), INTENT(IN)         :: LDOS_bins
++      INTEGER, INTENT(IN)                                :: i_y_bin
++      INTEGER, DIMENSION(2), INTENT(IN)                  :: bin_mesh
++      REAL(KIND=dp), DIMENSION(2), INTENT(IN)            :: position_in_bin
+       TYPE(post_scf_bandstructure_type), POINTER         :: bs_env
+-      REAL(KIND=dp)                                      :: E_min
+-      CHARACTER(LEN=*)                                   :: scf_gw_soc
++      REAL(KIND=dp), INTENT(IN)                          :: E_min
++      CHARACTER(LEN=*), INTENT(IN)                       :: scf_gw_soc
+ 
+-      CHARACTER(LEN=*), PARAMETER :: routineN = 'print_LDOS_2d_bins'
++      CHARACTER(LEN=*), PARAMETER                        :: routineN = 'print_LDOS_bins'
+ 
+-      CHARACTER(LEN=18)                                  :: print_format
+-      CHARACTER(LEN=4)                                   :: print_format_1, print_format_2
+       CHARACTER(LEN=default_string_length)               :: fname
+-      INTEGER                                            :: handle, i_E, i_x, i_x_end, i_x_start, &
+-                                                            i_y, i_y_end, i_y_start, iunit, n_E, &
+-                                                            n_x, n_y
++      INTEGER                                            :: handle, i_E, i_x_bin, iunit
+       REAL(KIND=dp)                                      :: energy
+       REAL(KIND=dp), DIMENSION(3)                        :: coord, idx
+ 
+       CALL timeset(routineN, handle)
+ 
+-      i_x_start = LBOUND(LDOS_2d_bins, 1)
+-      i_x_end = UBOUND(LDOS_2d_bins, 1)
+-      i_y_start = LBOUND(LDOS_2d_bins, 2)
+-      i_y_end = UBOUND(LDOS_2d_bins, 2)
+-      n_E = SIZE(LDOS_2d_bins, 3)
+-
+-      n_x = i_x_end - i_x_start + 1
+-      n_y = i_y_end - i_y_start + 1
+-
+       IF (bs_env%para_env%is_source()) THEN
+ 
+-         DO i_y = i_y_start, i_y_end
+-            DO i_x = i_x_start, i_x_end
+-
+-               idx(1) = (REAL(i_x, KIND=dp) - 0.5_dp)/REAL(n_x, KIND=dp)
+-               idx(2) = (REAL(i_y, KIND=dp) - 0.5_dp)/REAL(n_y, KIND=dp)
+-               idx(3) = 0.0_dp
+-               coord(1:3) = MATMUL(bs_env%hmat, idx)
+-
+-               CALL get_print_format(coord(1), print_format_1)
+-               CALL get_print_format(coord(2), print_format_2)
++         DO i_x_bin = 1, bin_mesh(1)
+ 
+-               print_format = "(3A,"//print_format_1//",A,"//print_format_2//",A)"
++            idx(1:2) = (REAL([i_x_bin, i_y_bin] - 1, KIND=dp) + position_in_bin(1:2))/REAL(bin_mesh(1:2), KIND=dp)
++            idx(3) = 0.0_dp
++            coord(1:3) = MATMUL(bs_env%hmat, idx)
+ 
+-               WRITE (fname, print_format) "LDOS_", scf_gw_soc, &
+-                  "_at_x_", coord(1)*angstrom, '_A_and_y_', coord(2)*angstrom, '_A'
++            fname = "LDOS_"//scf_gw_soc// &
++                    "_at_x_"//TRIM(ADJUSTL(cp_to_string(coord(1)*angstrom, "(F12.2)")))// &
++                    "_A_and_y_"//TRIM(ADJUSTL(cp_to_string(coord(2)*angstrom, "(F12.2)")))//"_A"
+ 
+-               CALL open_file(TRIM(fname), unit_number=iunit, file_status="REPLACE", &
+-                              file_action="WRITE")
+-
+-               WRITE (iunit, "(2A)") "        Energy E (eV)    average LDOS(x,y,E) (1/(eV*Å^2), ", &
+-                  "integrated over z, averaged inside bin)"
+-
+-               DO i_E = 1, n_E
+-                  energy = E_min + i_E*bs_env%energy_step_DOS
+-                  WRITE (iunit, "(2F17.3)") energy*evolt, &
+-                     LDOS_2d_bins(i_x, i_y, i_E)* &
+-                     bs_env%unit_ldos_int_z_inv_Ang2_eV
+-               END DO
++            CALL open_file(TRIM(fname), unit_number=iunit, file_status="REPLACE", &
++                           file_action="WRITE")
+ 
+-               CALL close_file(iunit)
++            WRITE (iunit, "(2A)") "        Energy E (eV)    average LDOS(x,y,E) (1/(eV*Å^2), ", &
++               "integrated over z, averaged inside bin)"
+ 
++            DO i_E = 1, SIZE(LDOS_bins, 2)
++               energy = E_min + i_E*bs_env%energy_step_DOS
++               WRITE (iunit, "(2F17.3)") energy*evolt, &
++                  LDOS_bins(i_x_bin, i_E)*bs_env%unit_ldos_int_z_inv_Ang2_eV
+             END DO
+-         END DO
+-
+-      END IF
+-
+-      CALL timestop(handle)
+ 
+-   END SUBROUTINE print_LDOS_2d_bins
++            CALL close_file(iunit)
+ 
+-! **************************************************************************************************
+-!> \brief ...
+-!> \param coord ...
+-!> \param print_format ...
+-! **************************************************************************************************
+-   SUBROUTINE get_print_format(coord, print_format)
+-      REAL(KIND=dp)                                      :: coord
+-      CHARACTER(LEN=4)                                   :: print_format
+-
+-      CHARACTER(LEN=*), PARAMETER                        :: routineN = 'get_print_format'
+-
+-      INTEGER                                            :: handle
+-
+-      CALL timeset(routineN, handle)
++         END DO
+ 
+-      IF (coord < -10000/angstrom) THEN
+-         print_format = "F9.2"
+-      ELSE IF (coord < -1000/angstrom) THEN
+-         print_format = "F8.2"
+-      ELSE IF (coord < -100/angstrom) THEN
+-         print_format = "F7.2"
+-      ELSE IF (coord < -10/angstrom) THEN
+-         print_format = "F6.2"
+-      ELSE IF (coord < -1/angstrom) THEN
+-         print_format = "F5.2"
+-      ELSE IF (coord < 10/angstrom) THEN
+-         print_format = "F4.2"
+-      ELSE IF (coord < 100/angstrom) THEN
+-         print_format = "F5.2"
+-      ELSE IF (coord < 1000/angstrom) THEN
+-         print_format = "F6.2"
+-      ELSE IF (coord < 10000/angstrom) THEN
+-         print_format = "F7.2"
+-      ELSE
+-         print_format = "F8.2"
+       END IF
+ 
+       CALL timestop(handle)
+ 
+-   END SUBROUTINE get_print_format
++   END SUBROUTINE print_LDOS_bins
+ 
+ ! **************************************************************************************************
+ !> \brief Select the scalar orbitals retained for one second-variational SOC spectrum.
+diff --git a/src/input_cp2k_properties_dft.F b/src/input_cp2k_properties_dft.F
+index 5b42ab4c1e..6d72a92ffb 100644
+--- a/src/input_cp2k_properties_dft.F
++++ b/src/input_cp2k_properties_dft.F
+@@ -2997,8 +2997,9 @@ CONTAINS
+       CALL keyword_create( &
+          keyword, __LOCATION__, name="BIN_MESH", &
+          description="Mesh of size n x m for binning the space coordinates x and y of "// &
+-         "the LDOS $\rho(x,y,E)$. If -1, no binning is performed and the "// &
+-         "fine x, y resolution of the electron density from SCF is used.", &
++         "the LDOS $\rho(x,y,E)$. If n or m is -1, no binning is "// &
++         "performed in this direction and the fine resolution of the electron density "// &
++         "from SCF is used.", &
+          usage="BIN_MESH  n m", &
+          n_var=2, type_of_var=integer_t, default_i_vals=[10, 10])
+       CALL section_add_keyword(section, keyword)
+diff --git a/tests/QS/regtest-scalable-gw/14_SCF_LDOS_without_bins_1D_H2.inp b/tests/QS/regtest-scalable-gw/14_SCF_LDOS_without_bins_1D_H2.inp
+new file mode 100644
+index 0000000000..809e589120
+--- /dev/null
++++ b/tests/QS/regtest-scalable-gw/14_SCF_LDOS_without_bins_1D_H2.inp
+@@ -0,0 +1,79 @@
++&GLOBAL
++  PRINT_LEVEL MEDIUM
++  PROJECT SCF-LDOS-without-bins-1D-H2
++  RUN_TYPE ENERGY
++&END GLOBAL
++
++&FORCE_EVAL
++  METHOD Quickstep
++  &DFT
++    BASIS_SET_FILE_NAME GTH_BASIS_SETS
++    POTENTIAL_FILE_NAME GTH_POTENTIALS
++    SORT_BASIS EXP
++    &MGRID
++      CUTOFF 40
++      REL_CUTOFF 10
++    &END MGRID
++    &POISSON
++      PERIODIC X
++      POISSON_SOLVER ANALYTIC
++    &END POISSON
++    &QS
++      EPS_DEFAULT 1.0E-12
++      EPS_PGF_ORB 1.0E-12
++      METHOD GPW
++    &END QS
++    &SCF
++      EPS_EIGVAL 1.0E-12
++      EPS_SCF 1.0E-6
++      MAX_SCF 500
++      SCF_GUESS ATOMIC
++      &MIXING
++        ALPHA 0.4
++        BETA 1.5
++        METHOD BROYDEN_MIXING
++        NBROYDEN 8
++      &END MIXING
++      &PRINT
++        &RESTART OFF
++        &END RESTART
++      &END PRINT
++    &END SCF
++    &XC
++      &XC_FUNCTIONAL PBE
++      &END XC_FUNCTIONAL
++    &END XC
++  &END DFT
++  &PROPERTIES
++    &BANDSTRUCTURE
++      &DOS
++        BROADENING 0.4
++        ENERGY_STEP 0.4
++        ENERGY_WINDOW 6.0
++        KPOINTS 1 1 1
++        &LDOS
++          BIN_MESH -1 -1
++          INTEGRATION Z
++        &END LDOS
++      &END DOS
++    &END BANDSTRUCTURE
++  &END PROPERTIES
++  &SUBSYS
++    &CELL
++      ABC 2.5 8.0 8.0
++      MULTIPLE_UNIT_CELL 3 1 1
++      PERIODIC X
++    &END CELL
++    &COORD
++      H 0.0 4.0 4.0
++      H 0.74 4.0 4.0
++    &END COORD
++    &KIND H
++      BASIS_SET SZV-GTH
++      POTENTIAL GTH-PBE-q1
++    &END KIND
++    &TOPOLOGY
++      MULTIPLE_UNIT_CELL 3 1 1
++    &END TOPOLOGY
++  &END SUBSYS
++&END FORCE_EVAL
+diff --git a/tests/QS/regtest-scalable-gw/TEST_FILES.toml b/tests/QS/regtest-scalable-gw/TEST_FILES.toml
+index 8c4232861a..d1f44707c6 100644
+--- a/tests/QS/regtest-scalable-gw/TEST_FILES.toml
++++ b/tests/QS/regtest-scalable-gw/TEST_FILES.toml
+@@ -34,4 +34,9 @@
+ "11_G0W0_Gamma_W_3D_CH4.inp" = [{matcher = "E_G0W0_direct_gap", tol = 1e-03, ref = 34.045}]
+ 
+ "12_G0W0_Gamma_W_1D_H2.inp" = [{matcher = "E_G0W0_direct_gap", tol = 1e-03, ref = 23.837}]
++
++# LDOS at every grid point: this file is next to an H atom, in the part of the grid of the second MPI process
++"14_SCF_LDOS_without_bins_1D_H2.inp" = [
++  {matcher = "LDOS_SCF_next_to_H_atom", file = "LDOS_SCF_at_x_5.75_A_and_y_4.00_A", tol = 1e-03, ref = 1.136}
++]
+ #EOF
+diff --git a/tests/matchers.toml b/tests/matchers.toml
+index c057d78292..9f76bf5aaa 100644
+--- a/tests/matchers.toml
++++ b/tests/matchers.toml
+@@ -1223,6 +1223,13 @@ class   = 'GenericMatcher'
+ pattern = 'evGW0 direct band gap'
+ column  = 6
+ 
++# LDOS without GW of an H2 chain at -6.02 eV, absolute energy (file LDOS_SCF_at_x_..._A_and_y_..._A)
++[LDOS_SCF_next_to_H_atom]
++class   = 'GenericMatcher'
++pattern = '^ +-6\.0\d\d '
++regex   = true
++column  = 2
++
+ # DFT + perturbative SOC bandgap of solid
+ [E_SCF_SOC_gap]
+ class   = 'GenericMatcher'
